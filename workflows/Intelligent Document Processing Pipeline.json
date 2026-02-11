@@ -1,0 +1,323 @@
+{
+  "name": "Intelligent Document Processing Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "upload-document",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -976,
+        16
+      ],
+      "id": "bf0ccece-f284-4509-8dfe-59403bf710f7",
+      "name": "Webhook",
+      "webhookId": "e1e70fd3-e38d-498e-8a88-b45cfcc85661"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract uploaded file info from webhook\nconst items = [];\n\nfor (const item of $input.all()) {\n  const binaryData = item.binary;\n  \n  if (!binaryData || !binaryData.data) {\n    items.push({\n      json: {\n        error: 'No file provided',\n        success: false\n      }\n    });\n    continue;\n  }\n\n  const file = binaryData.data;\n  const fileBuffer = Buffer.from(file.data, 'base64');\n  \n  // Simple but consistent hash from file content\n  // Using base64 string length + first/last chars\n  const contentHash = `${file.data.length}_${file.data.substring(0, 10)}_${file.data.substring(file.data.length - 10)}`;\n  \n  items.push({\n    json: {\n      filename: file.fileName || 'unknown.pdf',\n      mimeType: file.mimeType || 'application/octet-stream',\n      fileSize: fileBuffer.length,\n      fileHash: contentHash,\n      uploadDate: new Date().toISOString(),\n      status: 'pending',\n      success: true\n    },\n    binary: {\n      data: file\n    }\n  });\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -800,
+        16
+      ],
+      "id": "3412ce5a-31eb-43f3-9823-1d4b904aa92f",
+      "name": "Extract File Metadata"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "documents",
+        "limit": 1,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "file_hash",
+              "condition": "eq",
+              "keyValue": "={{ $json.fileHash }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -640,
+        144
+      ],
+      "id": "e969c15a-7e8a-4126-b564-dfbd8cfae701",
+      "name": "Get many rows",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"success\": false,\n  \"error\": \"Duplicate document\",\n  \"message\": \"This file has already been uploaded\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        16,
+        -128
+      ],
+      "id": "95103be7-c43d-4ab7-9f82-68d8d105c237",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "tableId": "documents",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "filename",
+              "fieldValue": "={{ $('Extract File Metadata').item.json.filename }}"
+            },
+            {
+              "fieldId": "file_path",
+              "fieldValue": "={{ $json.storage_path }}"
+            },
+            {
+              "fieldId": "file_hash",
+              "fieldValue": "={{ $('Extract File Metadata').item.json.fileHash }}"
+            },
+            {
+              "fieldId": "file_size",
+              "fieldValue": "={{ $('Extract File Metadata').item.json.fileSize }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "pending"
+            },
+            {
+              "fieldId": "document_type",
+              "fieldValue": "unknown"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        208,
+        144
+      ],
+      "id": "ee322525-439b-4e90-85f8-22a1e5589403",
+      "name": "Create a row",
+      "executeOnce": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\n  \"success\": true,\n  \"message\": \"Document uploaded successfully\",\n  \"status\": \"queued\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        464,
+        144
+      ],
+      "id": "65bc494c-1023-4294-b688-deafc1d2803a",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "content": "# Document Ingestion Pipeline\n",
+        "height": 560,
+        "width": 1696,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -992,
+        -192
+      ],
+      "typeVersion": 1,
+      "id": "83ffb3eb-c847-4d8d-88de-bb3d16710e55",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\n// Supabase configuration\nconst SUPABASE_URL = 'https://dusgjvghhqxckhosmrzh.supabase.co';\nconst SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImR1c2dqdmdoaHF4Y2tob3NtcnpoIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc3MDQ3MDM1OSwiZXhwIjoyMDg2MDQ2MzU5fQ.e7kTpRNvUSEjigDuARZNRhMLqIPaUhuo4t7FF6LJ6nQ';\nconst BUCKET_NAME = 'documents';\n\nfor (const item of $input.all()) {\n  const fileData = item.binary?.data;\n  const metadata = item.json;\n  \n  if (!fileData) {\n    items.push({\n      json: {\n        ...metadata,\n        storage_error: 'No binary data found'\n      }\n    });\n    continue;\n  }\n  \n  try {\n    // Create file path: {hash}_{filename}\n    const filePath = `${metadata.fileHash}_${metadata.filename}`;\n    \n    // Convert base64 to buffer\n    const fileBuffer = Buffer.from(fileData.data, 'base64');\n    \n    // Upload to Supabase Storage using axios\n    const uploadResponse = await this.helpers.httpRequest({\n      method: 'POST',\n      url: `${SUPABASE_URL}/storage/v1/object/${BUCKET_NAME}/${filePath}`,\n      headers: {\n        'Authorization': `Bearer ${SUPABASE_KEY}`,\n        'Content-Type': metadata.mimeType || 'application/octet-stream',\n        'x-upsert': 'true'\n      },\n      body: fileBuffer,\n      returnFullResponse: true\n    });\n    \n    // Build storage URLs\n    const storagePath = `${BUCKET_NAME}/${filePath}`;\n    const publicUrl = `${SUPABASE_URL}/storage/v1/object/public/${storagePath}`;\n    \n    items.push({\n      json: {\n        ...metadata,\n        storage_path: storagePath,\n        storage_url: publicUrl,\n        upload_success: true,\n        upload_status: uploadResponse.statusCode\n      },\n      binary: {\n        data: fileData\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        ...metadata,\n        storage_error: error.message,\n        upload_success: false\n      },\n      binary: {\n        data: fileData\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -48,
+        144
+      ],
+      "id": "1194a8e9-dc4f-41fb-86f4-95be26f3d1d6",
+      "name": "Upload to Supabase Storage"
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        -400,
+        32
+      ],
+      "id": "ee91d191-1b6d-4281-a7d3-f4467922213c",
+      "name": "Merge"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "90cda474-e2ad-4cd1-927b-b3e1d72fd4a4",
+              "leftValue": "={{ $('Get many rows').item.json.id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -208,
+        -64
+      ],
+      "id": "371042b3-ee8b-48f8-8905-4e207890a73f",
+      "name": "If"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract File Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract File Metadata": {
+      "main": [
+        [
+          {
+            "node": "Get many rows",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get many rows": {
+      "main": [
+        [
+          {
+            "node": "Merge",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Create a row": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload to Supabase Storage": {
+      "main": [
+        [
+          {
+            "node": "Create a row",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Merge": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Upload to Supabase Storage",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "6d81a403-bce8-45c8-ac3f-bc8dbce9465a",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "eaaf140c91d9ee883532487e9326338a6376a67bfcc10111385c6babec14dd21"
+  },
+  "id": "QcpWjybElInmsEVWyStqW",
+  "tags": []
+}

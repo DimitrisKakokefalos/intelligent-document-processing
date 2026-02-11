@@ -1,0 +1,1007 @@
+{
+  "name": "AI Document Classifier -> Intelligent Document Processing Pipeline",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes"
+            },
+            {
+              "field": "minutes"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        -768,
+        -256
+      ],
+      "id": "22d394be-1359-41bd-9ad5-61b3d2e09397",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "documents",
+        "limit": 10,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        -592,
+        -256
+      ],
+      "id": "102c642a-9551-4022-869b-726d5bb8df3c",
+      "name": "Get Pending Documents",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://dusgjvghhqxckhosmrzh.supabase.co/storage/v1/object/{{ $json.file_path }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -400,
+        -256
+      ],
+      "id": "166dd378-0332-4bc5-9ddd-f4d0159b1d8c",
+      "name": "HTTP Request",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "lIAVkirnJHoLToSP",
+          "name": "Header Auth account 2"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const binaryData = item.binary?.data;\n  const metadata = item.json;\n  \n  if (!binaryData) {\n    items.push({\n      json: {\n        ...metadata,\n        error: 'No file data found',\n        file_content: null\n      }\n    });\n    continue;\n  }\n  \n  try {\n    // Convert binary to text\n    const fileBuffer = Buffer.from(binaryData.data, 'base64');\n    const fileContent = fileBuffer.toString('utf-8');\n    \n    // Truncate for AI (max 10KB)\n    const truncatedContent = fileContent.substring(0, 10000);\n    \n    items.push({\n      json: {\n        ...metadata,\n        file_content: truncatedContent,\n        file_size_bytes: fileBuffer.length,\n        content_length: fileContent.length,\n        truncated: fileContent.length > 10000\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        ...metadata,\n        error: error.message,\n        file_content: null\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -176,
+        -256
+      ],
+      "id": "0c527cb3-1609-42a8-89bf-2dd56dc07574",
+      "name": "Extract File Content"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are an intelligent document classifier and data extractor.\n\nAnalyze the following document and extract structured information.\n\nDocument Type Options: invoice, contract, receipt, unknown\n\nDocument Content:\n---\n{{ $json.file_content }}\n---\n\nInstructions:\n1. Classify the document type\n2. Extract key information based on type:\n   - Invoice: vendor_name, invoice_number, total_amount, invoice_date, line_items\n   - Contract: parties, start_date, end_date, contract_value, key_terms\n   - Receipt: merchant_name, transaction_date, total_amount, payment_method, items\n3. Calculate confidence score (0.0 to 1.0)\n4. Provide brief summary\n\nRespond with ONLY valid JSON in this exact format:\n{\n  \"document_type\": \"invoice|contract|receipt|unknown\",\n  \"confidence\": 0.95,\n  \"extracted_data\": {\n    // relevant fields here\n  },\n  \"summary\": \"Brief description\"\n}",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        -720,
+        64
+      ],
+      "id": "93435141-68e3-4911-9523-a3b279b95846",
+      "name": "AI Classifier"
+    },
+    {
+      "parameters": {
+        "model": "llama-3.3-70b-versatile",
+        "options": {
+          "maxTokensToSample": 1000,
+          "temperature": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGroq",
+      "typeVersion": 1,
+      "position": [
+        -720,
+        288
+      ],
+      "id": "35351d7c-07ff-4eab-89fe-44b4f33145e9",
+      "name": "AI Classifier Agent",
+      "credentials": {
+        "groqApi": {
+          "id": "oqXsFJrx4bjVSK7S",
+          "name": "Groq account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const aiResponse = item.json.text || item.json.response || item.json.output;\n  const metadata = item.json;\n  \n  try {\n    // Extract JSON from response (in case there's extra text)\n    const jsonMatch = aiResponse.match(/\\{[\\s\\S]*\\}/);\n    \n    if (!jsonMatch) {\n      items.push({\n        json: {\n          ...metadata,\n          parse_error: 'No JSON found in response',\n          raw_response: aiResponse\n        }\n      });\n      continue;\n    }\n    \n    const parsedData = JSON.parse(jsonMatch[0]);\n    \n    items.push({\n      json: {\n        ...metadata,\n        ...parsedData,\n        raw_ai_response: aiResponse,\n        parsed_successfully: true\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        ...metadata,\n        parse_error: error.message,\n        raw_response: aiResponse\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -400,
+        64
+      ],
+      "id": "f0ec58bf-77d8-4baf-ad73-3a8207a8a850",
+      "name": "Parse AI Response"
+    },
+    {
+      "parameters": {
+        "content": "#  Intelligent Document Processing Pipeline -> AI Document Classifier \n",
+        "height": 1120,
+        "width": 2224,
+        "color": 5
+      },
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        -896,
+        -528
+      ],
+      "typeVersion": 1,
+      "id": "31b6719b-8613-4006-a2b9-7eef1a97eba5",
+      "name": "Sticky Note"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.confidence }}",
+                    "rightValue": 0.8,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    },
+                    "id": "f96bad6b-1f8f-403b-8964-6e1bdfcfb684"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "High Confidence"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "7445606d-1118-4c35-a410-7af8c5e6a5f4",
+                    "leftValue": "={{ $json.confidence }}",
+                    "rightValue": 0.5,
+                    "operator": {
+                      "type": "number",
+                      "operation": "gte"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Medium Confidence"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": " Low Confidence"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -208,
+        48
+      ],
+      "id": "b8ad14ba-db07-4f64-8983-343b6a7aa037",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "documents",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $('Get Pending Documents').item.json.id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "needs_review"
+            },
+            {
+              "keyName": "document_type",
+              "keyValue": "={{ $json.document_type }}"
+            },
+            {
+              "keyName": "confidence_score",
+              "keyValue": "={{ $json.confidence }}"
+            },
+            {
+              "keyName": "processed_date",
+              "keyValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        32,
+        64
+      ],
+      "id": "fa815332-0a08-45b2-9a7e-342e4cdb3692",
+      "name": "Update - Needs Review",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "documents",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $('Get Pending Documents').item.json.id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "processed"
+            },
+            {
+              "keyName": "document_type",
+              "keyValue": "={{ $json.document_type }}"
+            },
+            {
+              "keyName": "confidence_score",
+              "keyValue": "={{ $json.confidence }}"
+            },
+            {
+              "keyName": "processed_date",
+              "keyValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        224,
+        -128
+      ],
+      "id": "f2b272aa-f555-4922-8fff-8320126aa6f3",
+      "name": "Update - Processed",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "documents",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $('Get Pending Documents').item.json.id }}"
+            },
+            {
+              "keyName": "status",
+              "keyValue": "manual_review"
+            },
+            {
+              "keyName": "document_type",
+              "keyValue": "={{ $json.document_type }}"
+            },
+            {
+              "keyName": "confidence_score",
+              "keyValue": "={{ $json.confidence }}"
+            },
+            {
+              "keyName": "processed_date",
+              "keyValue": "={{ $now }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        32,
+        352
+      ],
+      "id": "c6d90e45-34ad-4577-bc78-e80114c155b9",
+      "name": "Update - Manual Review",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "validation_queue",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "document_id",
+              "fieldValue": "={{ $('Get Pending Documents').item.json.id }}"
+            },
+            {
+              "fieldId": "reason",
+              "fieldValue": "=Medium confidence classification: {{ $json.confidence }}"
+            },
+            {
+              "fieldId": "priority",
+              "fieldValue": "normal"
+            },
+            {
+              "fieldId": "resolved",
+              "fieldValue": "false"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        224,
+        64
+      ],
+      "id": "9cfa1970-bb5e-48df-b37d-f28429ea5950",
+      "name": "Queue - Medium Priority",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "tableId": "validation_queue",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "document_id",
+              "fieldValue": "={{ $('Get Pending Documents').item.json.id }}"
+            },
+            {
+              "fieldId": "reason",
+              "fieldValue": "=Low confidence classification: {{ $json.confidence }} - Requires manual review"
+            },
+            {
+              "fieldId": "priority",
+              "fieldValue": "high"
+            },
+            {
+              "fieldId": "resolved",
+              "fieldValue": "false"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        224,
+        352
+      ],
+      "id": "13daf028-db92-4734-b057-4ff0456f9812",
+      "name": "Queue - High Priority",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.document_type }}",
+                    "rightValue": "invoice",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "id": "280dc79d-0647-4c5f-a449-95ec970cc13a"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Invoice"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "d5a94b4f-3dd4-4ca9-9686-7df1590578a0",
+                    "leftValue": "={{ $json.document_type }}",
+                    "rightValue": "contract",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Contract"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "c76e93bd-e8a1-4129-b69d-3a3ae92b0456",
+                    "leftValue": "={{ $json.document_type }}",
+                    "rightValue": "receipt",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Receipt"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unknown/Skip"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        384,
+        -160
+      ],
+      "id": "e6b7a29f-9278-4ed6-ba6d-fd96b5c7502f",
+      "name": "Route by Document Type"
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const extractedData = item.json.extracted_data || {};\n  const documentId = item.json.id;\n  \n  try {\n    // Parse invoice-specific fields from AI extraction\n    const invoiceData = {\n      document_id: documentId,\n      \n      // Vendor information\n      vendor_name: extractedData.vendor_name || extractedData.vendor || null,\n      vendor_vat: extractedData.vendor_vat || extractedData.vat_number || null,\n      \n      // Invoice details\n      invoice_number: extractedData.invoice_number || extractedData.invoice_id || null,\n      invoice_date: extractedData.invoice_date || extractedData.date || null,\n      due_date: extractedData.due_date || extractedData.payment_due || null,\n      \n      // Amounts\n      subtotal: parseFloat(extractedData.subtotal || extractedData.net_amount || 0),\n      vat_amount: parseFloat(extractedData.vat_amount || extractedData.vat || 0),\n      vat_rate: parseFloat(extractedData.vat_rate || 0.24), // Default 24% Greek VAT\n      total_amount: parseFloat(extractedData.total_amount || extractedData.total || extractedData.amount || 0),\n      currency: extractedData.currency || 'EUR',\n      \n      // Line items (keep as JSON)\n      line_items: extractedData.line_items || extractedData.items || null,\n      \n      // Metadata\n      payment_status: 'unpaid',\n      validated: false\n    };\n    \n    // Data validation\n    const validationErrors = [];\n    \n    // Check required fields\n    if (!invoiceData.vendor_name) {\n      validationErrors.push('Missing vendor name');\n    }\n    \n    if (!invoiceData.total_amount || invoiceData.total_amount <= 0) {\n      validationErrors.push('Invalid or missing total amount');\n    }\n    \n    // VAT validation (if we have subtotal and VAT)\n    if (invoiceData.subtotal && invoiceData.vat_amount) {\n      const calculatedVAT = invoiceData.subtotal * invoiceData.vat_rate;\n      const vatDifference = Math.abs(calculatedVAT - invoiceData.vat_amount);\n      \n      if (vatDifference > 1) { // Allow 1 EUR tolerance for rounding\n        validationErrors.push(`VAT mismatch: Expected ${calculatedVAT.toFixed(2)}, got ${invoiceData.vat_amount}`);\n      }\n    }\n    \n    // Total validation\n    if (invoiceData.subtotal && invoiceData.vat_amount) {\n      const calculatedTotal = invoiceData.subtotal + invoiceData.vat_amount;\n      const totalDifference = Math.abs(calculatedTotal - invoiceData.total_amount);\n      \n      if (totalDifference > 1) {\n        validationErrors.push(`Total mismatch: Expected ${calculatedTotal.toFixed(2)}, got ${invoiceData.total_amount}`);\n      } else {\n        invoiceData.validated = true;\n      }\n    }\n    \n    items.push({\n      json: {\n        ...invoiceData,\n        validation_errors: validationErrors.length > 0 ? validationErrors : null,\n        extraction_success: true\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        document_id: documentId,\n        extraction_error: error.message,\n        extraction_success: false\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        -432
+      ],
+      "id": "67d09604-ab6c-4f9f-8fdf-1aba45532b60",
+      "name": "Parse Invoice Data"
+    },
+    {
+      "parameters": {
+        "tableId": "invoices",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "document_id",
+              "fieldValue": "={{ $json.document_id }}"
+            },
+            {
+              "fieldId": "vendor_name",
+              "fieldValue": "={{ $json.vendor_name }}"
+            },
+            {
+              "fieldId": "vendor_vat",
+              "fieldValue": "={{ $json.vendor_vat }}"
+            },
+            {
+              "fieldId": "invoice_number",
+              "fieldValue": "={{ $json.invoice_number }}"
+            },
+            {
+              "fieldId": "invoice_date",
+              "fieldValue": "={{ $json.invoice_date }}"
+            },
+            {
+              "fieldId": "due_date",
+              "fieldValue": "={{ $json.due_date }}"
+            },
+            {
+              "fieldId": "subtotal",
+              "fieldValue": "={{ $json.subtotal }}"
+            },
+            {
+              "fieldId": "vat_amount",
+              "fieldValue": "={{ $json.vat_amount }}"
+            },
+            {
+              "fieldId": "vat_rate",
+              "fieldValue": "={{ $json.vat_rate }}"
+            },
+            {
+              "fieldId": "total_amount",
+              "fieldValue": "={{ $json.total_amount }}"
+            },
+            {
+              "fieldId": "currency",
+              "fieldValue": "={{ $json.currency }}"
+            },
+            {
+              "fieldId": "line_items",
+              "fieldValue": "={{ $json.line_items }}"
+            },
+            {
+              "fieldId": "payment_status",
+              "fieldValue": "={{ $json.payment_status }}"
+            },
+            {
+              "fieldId": "validated",
+              "fieldValue": "={{ $json.validated }}"
+            },
+            {
+              "fieldId": "validation_errors",
+              "fieldValue": "={{ $json.validation_errors }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        816,
+        -432
+      ],
+      "id": "a12152ba-835f-4768-b979-47df1492bf09",
+      "name": "Insert to Invoices Table",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const extractedData = item.json.extracted_data || {};\n  const documentId = item.json.id;\n  \n  try {\n    // Parse contract-specific fields from AI extraction\n    const contractData = {\n      document_id: documentId,\n      \n      // Parties\n      party_a: extractedData.party_a || extractedData.first_party || extractedData.client || null,\n      party_b: extractedData.party_b || extractedData.second_party || extractedData.contractor || null,\n      \n      // Contract details\n      contract_type: extractedData.contract_type || extractedData.type || 'general',\n      \n      // Dates\n      start_date: extractedData.start_date || extractedData.effective_date || null,\n      end_date: extractedData.end_date || extractedData.expiry_date || extractedData.termination_date || null,\n      \n      // Financial\n      contract_value: parseFloat(extractedData.contract_value || extractedData.value || extractedData.amount || 0),\n      \n      // Terms (keep as JSON)\n      key_terms: extractedData.key_terms || extractedData.terms || null,\n      obligations: extractedData.obligations || null,\n      \n      // Renewal\n      renewal_terms: extractedData.renewal_terms || (extractedData.auto_renew ? 'Automatic renewal' : 'Manual renewal'),\n      \n      // Metadata\n      validated: false\n    };\n    \n    // Data validation\n    const validationErrors = [];\n    \n    // Check required fields\n    if (!contractData.party_a || !contractData.party_b) {\n      validationErrors.push('Missing party information');\n    }\n    \n    if (!contractData.start_date) {\n      validationErrors.push('Missing start date');\n    }\n    \n    // Date validation\n    if (contractData.start_date && contractData.end_date) {\n      const startDate = new Date(contractData.start_date);\n      const endDate = new Date(contractData.end_date);\n      \n      if (endDate <= startDate) {\n        validationErrors.push('End date must be after start date');\n      } else {\n        contractData.validated = true;\n      }\n    }\n    \n    items.push({\n      json: {\n        ...contractData,\n        validation_errors: validationErrors.length > 0 ? validationErrors : null,\n        extraction_success: true\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        document_id: documentId,\n        extraction_error: error.message,\n        extraction_success: false\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        -272
+      ],
+      "id": "5323ed15-dd3a-4b60-a594-b878933adee9",
+      "name": "Parse Contract Data"
+    },
+    {
+      "parameters": {
+        "tableId": "contracts",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "document_id",
+              "fieldValue": "={{ $json.document_id }}"
+            },
+            {
+              "fieldId": "party_a",
+              "fieldValue": "={{ $json.party_a }}"
+            },
+            {
+              "fieldId": "party_b",
+              "fieldValue": "={{ $json.party_b }}"
+            },
+            {
+              "fieldId": "contract_type",
+              "fieldValue": "={{ $json.contract_type }}"
+            },
+            {
+              "fieldId": "start_date",
+              "fieldValue": "={{ $json.start_date }}"
+            },
+            {
+              "fieldId": "end_date",
+              "fieldValue": "={{ $json.end_date }}"
+            },
+            {
+              "fieldId": "contract_value",
+              "fieldValue": "={{ $json.contract_value }}"
+            },
+            {
+              "fieldId": "obligations",
+              "fieldValue": "={{ $json.obligations }}"
+            },
+            {
+              "fieldId": "renewal_terms",
+              "fieldValue": "={{ $json.renewal_type }}"
+            },
+            {
+              "fieldId": "key_terms",
+              "fieldValue": "={{ $json.key_terms }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        816,
+        -272
+      ],
+      "id": "e4ace521-fd64-4ffc-a20c-b2c95f234c08",
+      "name": "Insert to Contracts Table",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\n\nfor (const item of $input.all()) {\n  const extractedData = item.json.extracted_data || {};\n  const documentId = item.json.id;\n  \n  try {\n    // Parse receipt-specific fields from AI extraction\n    const receiptData = {\n      document_id: documentId,\n      \n      // Merchant information\n      merchant_name: extractedData.merchant_name || extractedData.merchant || extractedData.store || null,\n      \n      // Transaction details\n      transaction_date: extractedData.transaction_date || extractedData.date || null,\n      \n      // Payment\n      payment_method: extractedData.payment_method || extractedData.payment_type || 'cash',\n      \n      // Amount\n      total_amount: parseFloat(extractedData.total_amount || extractedData.total || extractedData.amount || 0),\n      currency: extractedData.currency || 'EUR',\n      \n      // Items (keep as JSON)\n      items: extractedData.items || extractedData.line_items || null,\n      \n      // Categorization\n      category: extractedData.category || 'uncategorized',\n      \n      // Metadata\n      validated: false\n    };\n    \n    // Data validation\n    const validationErrors = [];\n    \n    // Check required fields\n    if (!receiptData.merchant_name) {\n      validationErrors.push('Missing merchant name');\n    }\n    \n    if (!receiptData.total_amount || receiptData.total_amount <= 0) {\n      validationErrors.push('Invalid or missing total amount');\n    }\n    \n    if (!receiptData.transaction_date) {\n      validationErrors.push('Missing transaction date');\n    } else {\n      receiptData.validated = true;\n    }\n    \n    items.push({\n      json: {\n        ...receiptData,\n        validation_errors: validationErrors.length > 0 ? validationErrors : null,\n        extraction_success: true\n      }\n    });\n    \n  } catch (error) {\n    items.push({\n      json: {\n        document_id: documentId,\n        extraction_error: error.message,\n        extraction_success: false\n      }\n    });\n  }\n}\n\nreturn items;"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        624,
+        -112
+      ],
+      "id": "696cb183-e612-4803-b6b1-12f2911905a1",
+      "name": "Parse Receipt Data"
+    },
+    {
+      "parameters": {
+        "tableId": "receipts",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "document_id",
+              "fieldValue": "={{ $json.document_id }}"
+            },
+            {
+              "fieldId": "merchant_name",
+              "fieldValue": "={{ $json.merchant_name }}"
+            },
+            {
+              "fieldId": "transaction_date",
+              "fieldValue": "={{ $json.transaction_date }}"
+            },
+            {
+              "fieldId": "payment_method",
+              "fieldValue": "={{ $json.payment_method }}"
+            },
+            {
+              "fieldId": "total_amount",
+              "fieldValue": "={{ $json.total_amount }}"
+            },
+            {
+              "fieldId": "currency",
+              "fieldValue": "={{ $json.currency }}"
+            },
+            {
+              "fieldId": "items",
+              "fieldValue": "={{ $json.items }}"
+            },
+            {
+              "fieldId": "category",
+              "fieldValue": "={{ $json.category }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        816,
+        -112
+      ],
+      "id": "3767fcc6-a17a-4ac1-bbe8-5ee0a1f4bcb8",
+      "name": "Insert to Receipts Table",
+      "credentials": {
+        "supabaseApi": {
+          "id": "2ufGOuW6OTevg5Qd",
+          "name": "Intelligent Document Processing Pipeline"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        624,
+        64
+      ],
+      "id": "fe21fbd6-dae5-4033-970e-762ea9d529d5",
+      "name": "No Operation, do nothing"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Pending Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Pending Documents": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract File Content": {
+      "main": [
+        [
+          {
+            "node": "AI Classifier",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Extract File Content",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Classifier Agent": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Classifier",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Classifier": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Update - Processed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update - Needs Review",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Update - Manual Review",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update - Needs Review": {
+      "main": [
+        [
+          {
+            "node": "Queue - Medium Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update - Manual Review": {
+      "main": [
+        [
+          {
+            "node": "Queue - High Priority",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Update - Processed": {
+      "main": [
+        [
+          {
+            "node": "Route by Document Type",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Document Type": {
+      "main": [
+        [
+          {
+            "node": "Parse Invoice Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse Contract Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse Receipt Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "No Operation, do nothing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Invoice Data": {
+      "main": [
+        [
+          {
+            "node": "Insert to Invoices Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Contract Data": {
+      "main": [
+        [
+          {
+            "node": "Insert to Contracts Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Receipt Data": {
+      "main": [
+        [
+          {
+            "node": "Insert to Receipts Table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "da6a1cee-b4a6-4f89-92e0-6624e31f989c",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "eaaf140c91d9ee883532487e9326338a6376a67bfcc10111385c6babec14dd21"
+  },
+  "id": "IderqqY--SitnqRkA2cUM",
+  "tags": []
+}

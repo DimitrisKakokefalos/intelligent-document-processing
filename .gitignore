@@ -1,0 +1,21 @@
+# n8n
+.n8n/
+node_modules/
+*.log
+
+# Environment
+.env
+.env.local
+
+# Credentials (NEVER COMMIT!)
+*credentials*.json
+*secrets*.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.vscode/
+.idea/
+*.swp
